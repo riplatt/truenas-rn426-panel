@@ -45,3 +45,11 @@ There is also a small **RTC** on the same SMBus at **`0x44`** (DS1307-class).
 this doc, confirmed on this unit as an **IT8622**. If your fans run
 flat-out under TrueNAS, see [`fan-control.md`](fan-control.md) and
 [`../tools/it87-fancontrol.sh`](../tools/it87-fancontrol.sh).
+
+The RN424 has an IT8613E (DEVID 0x8613), which mainline `it87` does not
+support; the out-of-tree `it87` (frankcrawford) does, per the issue #11
+reporter ([notes](https://github.com/dgalue/readynas-rn424-omv/blob/main/fan/README.md)).
+On our RN426 `it87` is loaded with `force_id=0x8622`, and with `force_id` set the
+driver reports the forced ID rather than reading the chip, so "Found IT8622E"
+in the log does not by itself prove the chip. The true DEVID on the RN426 is
+unconfirmed.

@@ -25,6 +25,17 @@ working on this RN426. Do not cargo-cult it onto other hardware. Forcing the
 wrong ID makes the driver talk to a chip that isn't actually there, which
 gets you garbage reads/writes instead of a clean probe failure.
 
+Two things to know about other chips and about this ID:
+
+- The RN424 has an IT8613E (DEVID 0x8613), which mainline `it87` does not
+  support. The out-of-tree `it87` (frankcrawford) does, according to the issue
+  #11 reporter. Their notes are in
+  [dgalue/readynas-rn424-omv](https://github.com/dgalue/readynas-rn424-omv/blob/main/fan/README.md).
+- On our RN426, `it87` is loaded with `force_id=0x8622`. With `force_id` set the
+  driver reports the forced ID instead of reading the chip, so a "Found IT8622E"
+  log line does not by itself prove which chip is there. The true DEVID on the
+  RN426 is unconfirmed.
+
 Verified result once loaded: an `it8622` hwmon node appears, exposing:
 
 | Node | Observed | Notes |
