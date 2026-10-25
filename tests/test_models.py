@@ -118,6 +118,20 @@ class TestDetectModel(unittest.TestCase):
             detect_model(cpuinfo_reader=lambda: "model name\t: X\n", dmi_reader=lambda: "Box\n")
         self.assertIn("RN_MODEL=rn422_4", str(cm.exception))
 
+    def test_rr23xx_rack_units_refused_on_c3xxx(self):
+        os.environ.pop("RN_MODEL", None)
+        for name in ("ReadyNAS 2312", "RR2312", "RR2304", "ReadyNAS 2308", "readynas-2304", "RR-2308"):
+            with self.assertRaises(SystemExit, msg=name) as cm:
+                detect_model(cpuinfo_reader=self._c3000, dmi_reader=lambda n=name: n + "\n")
+            self.assertIn("NOT", str(cm.exception))
+
+    def test_rr23xx_lookalikes_still_rn426(self):
+        os.environ.pop("RN_MODEL", None)
+        for name in ("ReadyNAS 2310", "RR23120", "ReadyNAS 426"):
+            self.assertEqual(
+                detect_model(cpuinfo_reader=self._c3000, dmi_reader=lambda n=name: n + "\n"),
+                "rn426", name)
+
     def test_models_have_the_dnv_spec_keys(self):
         from rnpanel.models import MODELS
         for m in ("rn426", "rn422_4"):

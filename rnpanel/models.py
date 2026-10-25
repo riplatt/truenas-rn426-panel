@@ -152,11 +152,16 @@ MODELS = {
 _RN422_424_RE = re.compile(r"\b(?:RN|ReadyNAS)[\s-]*42[24](?!\d)", re.I)
 _RN422_424_NAMES = ("ReadyNAS 422", "RN422", "ReadyNAS 424", "RN424")
 
+# Rack units RR2304/2308/2312 are a different model family (rr23xx) in the
+# stock kernel with no front-panel OLED entry; the RR2312 has the same C3538
+# CPU as the RN426, so the C3xxx fallback must not claim it.
+_RR23XX_RE = re.compile(r"\b(?:ReadyNAS|RR)[\s-]*23(?:04|08|12)\b", re.I)
 
 def detect_model(cpuinfo_reader=None, dmi_reader=None):
     """Pick a MODELS key: RN_MODEL env wins if set, else DMI product name
     (RN422/RN424 -> rn422_4 if the CPU is also Atom C3xxx, near-misses of
-    those names refused), else /proc/cpuinfo (Atom C3xxx -> rn426), else DMI product_name (ReadyNAS
+    those names refused), else /proc/cpuinfo (Atom C3xxx -> rn426, except
+    RR23xx rack units, which are refused), else DMI product_name (ReadyNAS
     528X/628X -> rnx26).
     Refuses (sys.exit) rather than guessing on unrecognized hardware: the Dnv
     backend writes hard-coded PADCFG addresses and the Ich backend writes
@@ -205,6 +210,13 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
             "this model, do not force it." % product)
 
     if is_c3xxx:
+        if _RR23XX_RE.search(product):
+            sys.exit(
+                "refusing to start: DMI product is '%s', a ReadyNAS RR23xx rack unit.\n"
+                "It has an Atom C3xxx CPU like the RN426 but is a different model family\n"
+                "with no known front-panel display pin map, so the RN426 pads would be\n"
+                "driven on unknown pins. RN_MODEL=rn426 is NOT safe on this model, do\n"
+                "not force it." % product)
         return "rn426"
 
     if product in ("ReadyNAS 528X", "ReadyNAS 628X"):
