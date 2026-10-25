@@ -3,7 +3,9 @@
 imported by the test_*.py files, each of which puts both the repo root and
 this directory (tests/) on sys.path before importing it.
 """
-from rnpanel.gpio import IchPortGpio
+import struct
+
+from rnpanel.gpio import DnvMmioGpio, IchPortGpio
 from rnpanel.msp430 import Msp430Buttons
 from rnpanel.sx8635 import Sx8635Buttons
 from rnpanel.models import MODELS
@@ -44,6 +46,64 @@ class FakeIchPortGpio(IchPortGpio):
             raise ValueError("not whitelisted: 0x%x" % port)
         val |= self._force.get(port, 0)
         self.port[port] = val & 0xFF
+
+
+DNV_N, DNV_S = 0xFDC20000, 0xFDC50000
+# What the BIOS leaves in the pad registers, per model: PADBAR (0x0C) on both
+# communities plus the seven DW0s. The RN426 numbers were read off a real unit;
+# the RN424 numbers are the reporter's (output pads 0x05000200 / 0x45000201).
+RN426_BIOS = {
+    DNV_N + 0x0C: 0x400, DNV_S + 0x0C: 0x400,
+    DNV_N + 0x418: 0x05000003, DNV_N + 0x470: 0x05000003, DNV_N + 0x480: 0x05000000,
+    DNV_N + 0x488: 0x05000003, DNV_S + 0x580: 0x45000003, DNV_S + 0x5C8: 0x45000003,
+    DNV_S + 0x570: 0x45000102,
+}
+RN422_4_BIOS = {
+    DNV_N + 0x0C: 0x400, DNV_S + 0x0C: 0x400,
+    DNV_N + 0x418: 0x05000200, DNV_N + 0x4A8: 0x05000200, DNV_N + 0x4A0: 0x05000200,
+    DNV_N + 0x488: 0x05000200, DNV_N + 0x4D8: 0x05000200, DNV_S + 0x560: 0x45000201,
+    DNV_S + 0x570: 0x45000102,
+}
+
+
+class FakeDnvMmioGpio(DnvMmioGpio):
+    """The real DnvMmioGpio (real __init__, so the pre-flight runs) with the
+    /dev/mem boundary replaced: _map hands back a bytearray(0x1000) preloaded
+    from `regs` ({physical address: dword}), and every write through _wr32 is
+    recorded as (community physical base, offset, value) in self.writes."""
+
+    def __init__(self, spec, regs):
+        self._regs = regs
+        self.writes = []
+        super().__init__(spec)
+
+    def _map(self, phys_base):
+        buf = bytearray(0x1000)
+        for addr, val in self._regs.items():
+            if phys_base <= addr < phys_base + 0x1000:
+                struct.pack_into("<I", buf, addr - phys_base, val)
+        return buf
+
+    def _wr32(self, comm, off, val):
+        self.writes.append((self.COMMUNITIES[comm], off, val))
+        super()._wr32(comm, off, val)
+
+    def reg(self, addr):
+        base = addr & ~0xFFF
+        return struct.unpack_from("<I", self._bufs["N" if base == DNV_N else "S"], addr - base)[0]
+
+
+class FakeEnGpio:
+    """Records every set() call, for LCD.init() ordering tests."""
+    def __init__(self, en_can_pulse):
+        self.en_can_pulse = en_can_pulse
+        self.calls = []
+
+    def idle(self):
+        self.calls.append(("idle",))
+
+    def set(self, sig, val):
+        self.calls.append((sig, val))
 
 
 class FakeGpio:

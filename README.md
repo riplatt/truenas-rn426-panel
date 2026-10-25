@@ -1,7 +1,8 @@
 # truenas-rn426-panel
 
 A front-panel driver that gets the LCD and navigation buttons working
-on a NETGEAR ReadyNAS RN426 or RN428 running TrueNAS SCALE.
+on a NETGEAR ReadyNAS RN426 or RN428 running TrueNAS SCALE. The RN422 and
+RN424 are supported experimentally (see the table below).
 
 Earlier versions of this page also claimed the RN526 / RN626X, on the grounds
 that they share the same front board. That was wrong. The buttons do live on
@@ -16,6 +17,7 @@ this driver does nothing. See issue #4 and docs/porting.md.
 | Model | Display | Buttons | Status |
 |---|---|---|---|
 | RN426 / RN428 | yes | yes | working |
+| RN422 / RN424 | untested | untested | experimental, pin map from issue #11, awaiting a test on this driver |
 | RN316 | yes | yes | experimental, confirmed by one tester (issue #2) |
 | RN528X / RN628X | untested | untested | experimental, in bring-up (issue #10) |
 
@@ -77,7 +79,7 @@ Super-I/O, not the front board.
 
 ## Requirements
 
-- A ReadyNAS RN426 or RN428. This list assumes TrueNAS SCALE. If
+- A ReadyNAS RN426 or RN428 (or, experimentally, an RN422 or RN424). This list assumes TrueNAS SCALE. If
   you're running plain Debian or OMV instead, see the "Running on plain
   Debian / OMV" section below.
 - `python3` + Pillow (`python3-pil`) and the DejaVu fonts, both ship

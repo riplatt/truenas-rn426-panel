@@ -6,8 +6,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_HERE))
 sys.path.insert(0, _HERE)
 
-from rnpanel.gpio import _ich_line_addr, _parse_gpiobase, _check_lpc_id, _check_gpio_en, _check_ngpio
-from fakes import RNX26_PINS, RN316_PINS, NO_INT_LINE_PINS, FakeIchPortGpio
+from rnpanel.gpio import DnvMmioGpio, _ich_line_addr, _parse_gpiobase, _check_lpc_id, _check_gpio_en, _check_ngpio
+from rnpanel.lcd import LCD, INIT_SEQ
+from rnpanel.models import MODELS
+from fakes import (RNX26_PINS, RN316_PINS, NO_INT_LINE_PINS, FakeIchPortGpio,
+                   FakeDnvMmioGpio, FakeEnGpio, DNV_N, DNV_S, RN426_BIOS, RN422_4_BIOS)
 
 
 class TestIchLineAddr(unittest.TestCase):
@@ -242,6 +245,165 @@ class TestGpioIdle(unittest.TestCase):
         # EN untouched by idle() but must still read high since it shares
         # bank0 byte0 with CLK/RST, which idle() does write.
         self.assertEqual(gp._rd_byte(0x0C) & (1 << 6), 1 << 6)
+
+# Physical address each signal must land on, per model.
+RN426_ADDRS = {"EN": 0xFDC20418, "CLK": 0xFDC20470, "MOSI": 0xFDC20480,
+               "RST": 0xFDC20488, "DC": 0xFDC50580, "CS": 0xFDC505C8}
+RN422_4_ADDRS = {"EN": 0xFDC20418, "CLK": 0xFDC204A8, "MOSI": 0xFDC204A0,
+                 "RST": 0xFDC20488, "DC": 0xFDC204D8, "CS": 0xFDC50560}
+
+
+def _dnv(model, regs=None):
+    bios = RN426_BIOS if model == "rn426" else RN422_4_BIOS
+    return FakeDnvMmioGpio(MODELS[model], dict(bios if regs is None else regs))
+
+
+class TestDnvPadAddresses(unittest.TestCase):
+    """Physical addresses seen at the (faked) mmap boundary, so a swapped
+    North/South lookup or a typo in a model row shows up here."""
+
+    def _check(self, model, addrs):
+        for sig, addr in addrs.items():
+            gp = _dnv(model)
+            gp.set(sig, 1)
+            self.assertEqual(len(gp.writes), 1, sig)
+            base, off, _ = gp.writes[0]
+            self.assertEqual(base + off, addr, "%s %s" % (model, sig))
+
+    def test_rn426_signal_writes(self):
+        self._check("rn426", RN426_ADDRS)
+
+    def test_rn422_4_signal_writes(self):
+        self._check("rn422_4", RN422_4_ADDRS)
+
+    def test_rn422_4_dc_is_north(self):
+        gp = _dnv("rn422_4")
+        gp.set("DC", 1)
+        self.assertEqual(gp.writes[0][0], DNV_N)
+        self.assertEqual(gp.writes[0][1], 0x4D8)
+
+    def test_int_pad_read_rn426_and_rn422_4(self):
+        for model, bios in (("rn426", RN426_BIOS), ("rn422_4", RN422_4_BIOS)):
+            regs = dict(bios)
+            regs[0xFDC50570] = 0x45000102          # bit 1 set: idle high = inactive
+            self.assertFalse(_dnv(model, regs).int_active(), model)
+            regs[0xFDC50570] = 0x45000100          # bit 1 clear: pulled low = active
+            self.assertTrue(_dnv(model, regs).int_active(), model)
+
+    def test_int_active_never_writes(self):
+        gp = _dnv("rn426")
+        gp.int_active()
+        self.assertEqual(gp.writes, [])
+
+    def test_has_int_line_true_for_both_dnv_models(self):
+        self.assertTrue(_dnv("rn426").has_int_line)
+        self.assertTrue(_dnv("rn422_4").has_int_line)
+
+
+class TestDnvSetBytes(unittest.TestCase):
+    """_set() is frozen as is: clears bit 9, sets bit 0 to the level."""
+
+    def test_write_1_clears_bit9_sets_bit0(self):
+        regs = dict(RN422_4_BIOS); regs[0xFDC20418] = 0x05000200
+        gp = _dnv("rn422_4", regs)
+        gp.set("EN", 1)
+        self.assertEqual(gp.writes, [(DNV_N, 0x418, 0x05000001)])
+
+    def test_write_0_clears_bit9_clears_bit0(self):
+        regs = dict(RN422_4_BIOS); regs[0xFDC20418] = 0x05000200
+        gp = _dnv("rn422_4", regs)
+        gp.set("EN", 0)
+        self.assertEqual(gp.writes, [(DNV_N, 0x418, 0x05000000)])
+
+
+class TestDnvPreflight(unittest.TestCase):
+    def test_passes_on_bios_fixtures(self):
+        _dnv("rn426")
+        _dnv("rn422_4")
+
+    def test_construction_writes_nothing(self):
+        self.assertEqual(_dnv("rn426").writes, [])
+        self.assertEqual(_dnv("rn422_4").writes, [])
+
+    def _refused(self, model, addr, value, expect):
+        bios = RN426_BIOS if model == "rn426" else RN422_4_BIOS
+        regs = dict(bios); regs[addr] = value
+        # build by hand so the write list survives the raise
+        box = []
+        class Probe(FakeDnvMmioGpio):
+            def __init__(self, spec, regs):
+                box.append(self)
+                super().__init__(spec, regs)
+        with self.assertRaises(RuntimeError) as cm:
+            Probe(MODELS[model], regs)
+        self.assertEqual(box[0].writes, [], "pre-flight must not write")
+        msg = str(cm.exception)
+        self.assertIn(expect, msg)
+        return msg
+
+    def test_pmode_not_gpio_refused(self):
+        self._refused("rn426", 0xFDC20470, 0x05000403, "CLK PMODE")
+
+    def test_txdis_on_output_pad_refused(self):
+        self._refused("rn422_4", 0xFDC204D8, 0x05000300, "DC has TXDIS")
+
+    def test_padbar_not_0x400_refused(self):
+        self._refused("rn426", DNV_S + 0x0C, 0x800, "PADBAR S is 0x800")
+
+    def test_unmapped_all_ones_refused(self):
+        self._refused("rn426", 0xFDC50580, 0xFFFFFFFF, "DC reads 0xFFFFFFFF")
+
+    def test_irq_pad_all_ones_or_pmode_refused(self):
+        self._refused("rn426", 0xFDC50570, 0xFFFFFFFF, "IRQ reads 0xFFFFFFFF")
+        self._refused("rn426", 0xFDC50570, 0x45000502, "IRQ PMODE")
+
+    def test_irq_pad_txdis_is_not_checked(self):
+        regs = dict(RN426_BIOS); regs[0xFDC50570] = 0x45000102   # bit 8 set, as on a real RN426
+        _dnv("rn426", regs)
+        regs[0xFDC50570] = 0x45000302
+        _dnv("rn426", regs)
+
+    def test_error_lists_all_nine_values_with_addresses(self):
+        msg = self._refused("rn422_4", 0xFDC20418, 0x05000502, "EN PMODE")
+        for text in ("PADBAR N @ 0xFDC2000C = 0x00000400", "PADBAR S @ 0xFDC5000C = 0x00000400",
+                     "EN   @ 0xFDC20418 = 0x05000502", "CLK  @ 0xFDC204A8", "MOSI @ 0xFDC204A0",
+                     "RST  @ 0xFDC20488", "DC   @ 0xFDC204D8", "CS   @ 0xFDC50560",
+                     "IRQ  @ 0xFDC50570 = 0x45000102"):
+            self.assertIn(text, msg)
+
+    def test_en_can_pulse_has_no_default(self):
+        spec = dict(MODELS["rn426"]); del spec["en_can_pulse"]
+        with self.assertRaises(KeyError):
+            FakeDnvMmioGpio(spec, dict(RN426_BIOS))
+
+    def test_en_can_pulse_comes_from_spec(self):
+        self.assertTrue(_dnv("rn426").en_can_pulse)
+        self.assertFalse(_dnv("rn422_4").en_can_pulse)
+
+
+class TestLcdInitEn(unittest.TestCase):
+    """LCD.init() EN handling, per model. LCD built without __init__ (that
+    needs PIL and fonts); cmd() is stubbed to record the byte."""
+
+    def _init(self, model):
+        gp = FakeEnGpio(_dnv(model).en_can_pulse)
+        lcd = object.__new__(LCD)
+        lcd.gpio = gp
+        lcd.init_seq = INIT_SEQ
+        lcd.cmd = lambda b: gp.calls.append(("cmd", b))
+        lcd.init()
+        return gp.calls
+
+    def test_rn426_pulses_en_low_before_first_init_byte_and_high_after_last(self):
+        calls = self._init("rn426")
+        self.assertEqual(calls[:3], [("idle",), ("EN", 0), ("cmd", INIT_SEQ[0])])
+        self.assertEqual(calls[-3:], [("cmd", INIT_SEQ[-1]), ("EN", 1), ("cmd", 0xAF)])
+
+    def test_rn422_4_never_sets_en_low(self):
+        calls = self._init("rn422_4")
+        self.assertNotIn(("EN", 0), calls)
+        self.assertEqual(calls[:2], [("idle",), ("cmd", INIT_SEQ[0])])
+        self.assertEqual(calls[-3:], [("cmd", INIT_SEQ[-1]), ("EN", 1), ("cmd", 0xAF)])
 
 
 class TestNoP2sbUnhide(unittest.TestCase):

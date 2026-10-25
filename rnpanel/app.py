@@ -15,6 +15,11 @@ def _build(model):
               "buttons are read-only (SX8635 touch-wheel, no SPM/NVM writes), "
               "button-to-pad mapping confirmed on real hardware -- see "
               "docs/porting.md", file=sys.stderr)
+    elif model == "rn422_4":
+        print("WARNING: rn422_4 (ReadyNAS RN422/RN424) support is experimental: "
+              "the pin map comes from the stock NETGEAR kernel and was confirmed "
+              "working on an RN424 with the issue #11 reporter's own driver, not "
+              "yet with this one -- see GitHub issue #11", file=sys.stderr)
     elif model != "rn426":
         pins = spec["pins"] or {}
         note = " (display-only, no known button interrupt line)" if pins.get("BTN_INT") is None else ""

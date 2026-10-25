@@ -24,51 +24,101 @@ class Gpio:
 #   NOTE: _set() currently also clears bit 9, which is RX disable, not TX
 #   disable. That is harmless here (it only turns the input buffer on) and is
 #   left as is until a change has been test-booted on an RN426.
-#   TODO: write only bit 0, plus a read-only pre-flight (PADBAR == 0x400,
-#   PMODE == 0, TXDIS == 0 on the six pads) that refuses to run on mismatch.
+#   The pad map comes from the model's spec (MODELS[...]["pads"], "int_pad"),
+#   not from this class, so one backend serves every Denverton model.
+#   The read-only pre-flight in __init__ (PADBAR == 0x400, PMODE == 0, TXDIS
+#   == 0 on the six pads) refuses to run on mismatch, before any write.
+#   TODO: write only bit 0 (stop clearing bit 9 in _set()).
 # --------------------------------------------------------------------------
 class DnvMmioGpio(Gpio):
-    """RN426/RN428 backend: Denverton (Atom C3000) SoC GPIO via /dev/mem."""
-    NORTH, SOUTH = 0xFDC20000, 0xFDC50000
-    en_can_pulse = True   # Dnv init() pulses EN low then high; see LCD.init()
+    """RN42x backend: Denverton (Atom C3000) SoC GPIO via /dev/mem."""
+    COMMUNITIES = {"N": 0xFDC20000, "S": 0xFDC50000}   # physical base of each GPIO community
+    SIGS = ("EN", "CLK", "MOSI", "RST", "DC", "CS")    # the six output signals
+    PADBAR_OFF = 0x0C       # community register holding the offset of the pad array
+    PADBAR_EXPECT = 0x400   # every pad offset in MODELS assumes this
 
-    def __init__(self, spec=None):
-        # spec (the model's whole MODELS[...] dict) is accepted and ignored,
-        # so _build can construct every backend the same way regardless of
-        # what a given model's spec carries: spec["backend"](spec). The Dnv
-        # backend's six PADCFG addresses below are hardcoded to this one
-        # board, not derived from a pin map or an lpc_id/ngpio pair.
+    def __init__(self, spec):
+        # spec is the model's whole MODELS[...] dict; this backend looks at
+        # "pads" ({signal: (community, PADCFG_DW0 offset)}), "int_pad" (same
+        # shape, the MCU interrupt line) and "en_can_pulse" (no default on
+        # purpose: a model that forgets it must fail loudly, not quietly stop
+        # pulsing EN). Kept as an instance attribute so LCD.init() still reads
+        # gpio.en_can_pulse (Dnv init() pulses EN low then high).
         # No P2SB unhide: the GPIO community MMIO is reachable with P2SB
         # hidden (the stock kernel driver works that way too).
-        self._fN = open("/dev/mem", "r+b"); self.mN = mmap.mmap(self._fN.fileno(), 0x1000, offset=self.NORTH)
-        self._fS = open("/dev/mem", "r+b"); self.mS = mmap.mmap(self._fS.fileno(), 0x1000, offset=self.SOUTH)
-        # (mmap, PADCFG_DW0 offset within the community)
-        self.EN   = (self.mN, 0x418)   # display / backlight enable
-        self.CLK  = (self.mN, 0x470)   # SPI clock
-        self.MOSI = (self.mN, 0x480)   # SPI data
-        self.RST  = (self.mN, 0x488)   # controller reset
-        self.DC   = (self.mS, 0x580)   # data/command
-        self.CS   = (self.mS, 0x5c8)   # chip select
+        self.en_can_pulse = spec["en_can_pulse"]
+        self._pads = spec["pads"]
+        self._int_pad = spec["int_pad"]
+        self._files = []
+        self._bufs = {c: self._map(base) for c, base in self.COMMUNITIES.items()}
+        self._preflight()
+
+    def _map(self, phys_base):
+        # The one place that touches /dev/mem; tests override it to hand back
+        # a bytearray(0x1000) instead of an mmap.
+        f = open("/dev/mem", "r+b")
+        self._files.append(f)
+        return mmap.mmap(f.fileno(), 0x1000, offset=phys_base)
+
+    def _rd32(self, comm, off):
+        return struct.unpack_from("<I", self._bufs[comm], off)[0]
+
+    def _wr32(self, comm, off, val):
+        # Choke point: the ONLY place this backend writes a pad register.
+        struct.pack_into("<I", self._bufs[comm], off, val)
+
+    def _preflight(self):
+        # Read-only. Every offset in MODELS assumes PADBAR == 0x400 and that
+        # the BIOS left the six output pads as plain GPIO outputs; if not, a
+        # bit-0 write would silently do nothing (or drive some other function),
+        # so refuse before writing anything. All nine values go in the error so
+        # a tester only has to report once. The IRQ pad is only checked for
+        # GPIO mode: TXDIS reads 1 there on a real RN426 and does not matter
+        # for a pad we only read.
+        problems, lines = [], []
+        for c in sorted(self.COMMUNITIES):
+            padbar = self._rd32(c, self.PADBAR_OFF)
+            lines.append("PADBAR %s @ 0x%08X = 0x%08X" % (c, self.COMMUNITIES[c] + self.PADBAR_OFF, padbar))
+            if padbar != self.PADBAR_EXPECT:
+                problems.append("PADBAR %s is 0x%X, expected 0x%X" % (c, padbar, self.PADBAR_EXPECT))
+        pads = [(s,) + tuple(self._pads[s]) + (True,) for s in self.SIGS]
+        pads.append(("IRQ",) + tuple(self._int_pad) + (False,))
+        for name, c, off, is_out in pads:
+            dw0 = self._rd32(c, off)
+            lines.append("%-4s @ 0x%08X = 0x%08X" % (name, self.COMMUNITIES[c] + off, dw0))
+            if dw0 == 0xFFFFFFFF:
+                problems.append("%s reads 0xFFFFFFFF (pad not present)" % name)
+            elif (dw0 >> 10) & 0xF != 0:
+                problems.append("%s PMODE is %d, not GPIO (0)" % (name, (dw0 >> 10) & 0xF))
+            elif is_out and dw0 & (1 << 8):
+                problems.append("%s has TXDIS (bit 8) set, output driver disabled" % name)
+        if problems:
+            raise RuntimeError(
+                "refusing to start: the GPIO pads are not in the state this model's "
+                "pin map expects (%s). Nothing was written. Pad values read:\n  %s"
+                % ("; ".join(problems), "\n  ".join(lines)))
 
     def _set(self, pad, val):
-        m, o = pad
-        v = struct.unpack_from("<I", m, o)[0]
+        c, o = pad
+        v = self._rd32(c, o)
         v &= ~(1 << 9)                  # bit 9 is GPIORXDIS (not TXDIS), see TODO above
         v = (v & ~1) | (val & 1)        # GPIOTXSTATE = val
-        struct.pack_into("<I", m, o, v)
+        self._wr32(c, o, v)
 
     def set(self, sig, val):
-        self._set(getattr(self, sig), val)
+        self._set(self._pads[sig], val)
 
     def int_active(self):
-        # MCU interrupt line = Denverton SOUTH GPIO community PADCFG_DW0 0xFDC50570
-        # (pad 46), RXSTATE = bit 1, ACTIVE-LOW: idle high, pulled low on button
+        # MCU interrupt line = the model's int_pad (Denverton SOUTH GPIO
+        # community PADCFG_DW0 0xFDC50570 on the RN426 and RN422/4, pad 46),
+        # RXSTATE = bit 1, ACTIVE-LOW: idle high, pulled low on button
         # activity. Found empirically by sweeping every N+S SoC pad idle-vs-press
         # (NB: North 0x520 is a free-running decoy -- do not use it). Watching this
         # pad is a cheap /dev/mem read that never pokes the MCU, so we can touch
         # i2c (reg 0x04) ONLY when the MCU is awake with a press -- and never poll
         # a deep-slept MCU, which is what corrupts its button reporting. Read only.
-        return ((struct.unpack_from("<I", self.mS, 0x570)[0]) >> 1) & 1 == 0
+        c, o = self._int_pad
+        return (self._rd32(c, o) >> 1) & 1 == 0
 
 # --------------------------------------------------------------------------
 # IchPortGpio: bit-bang SPI on the ICH/PCH I/O-port GPIO block (gpio_ich),

@@ -12,7 +12,35 @@ MODELS = {
         "backend": DnvMmioGpio,
         "geometry": (4, 132),
         "init_seq": INIT_SEQ,
-        "pins": None,   # Dnv backend ignores pins, see DnvMmioGpio.__init__
+        "pins": None,   # Dnv backend uses "pads" below, not gpio_ich pins
+        # PADCFG_DW0 address of each signal: (community, offset). N = Denverton
+        # North GPIO community (0xFDC20000), S = South (0xFDC50000). Hardware
+        # confirmed on the RN426.
+        "pads": {"EN": ("N", 0x418), "CLK": ("N", 0x470), "MOSI": ("N", 0x480),
+                 "RST": ("N", 0x488), "DC": ("S", 0x580), "CS": ("S", 0x5C8)},
+        "int_pad": ("S", 0x570),   # MCU interrupt line, read only
+        "en_can_pulse": True,      # LCD.init() may pulse EN low then high
+        "buttons": "msp430",
+    },
+    "rn422_4": {
+        # ReadyNAS RN422/RN424 (Atom C3338, same Denverton GPIO as the RN426,
+        # same front board: SSD1305 128x32 and MSP430 at 0x1C). EXPERIMENTAL.
+        # The pin map is from the stock NETGEAR 4.4.x kernel's OLED config for
+        # this model, decoded by the reporter of GitHub issue #11 and
+        # cross-checked here against the same decoding that reproduces the
+        # RN426 addresses above. They have display and all five buttons working on
+        # an RN424 with their own driver; not yet confirmed with this one. Note
+        # DC is a North pad here, unlike the RN426.
+        "backend": DnvMmioGpio,
+        "geometry": (4, 132),
+        "init_seq": INIT_SEQ,
+        "pins": None,
+        "pads": {"EN": ("N", 0x418), "CLK": ("N", 0x4A8), "MOSI": ("N", 0x4A0),
+                 "RST": ("N", 0x488), "DC": ("N", 0x4D8), "CS": ("S", 0x560)},
+        "int_pad": ("S", 0x570),
+        # The reporter's driver never drives EN low on the RN424 and the panel
+        # comes up fine, so we don't either (EN is a shared front-board line).
+        "en_can_pulse": False,
         "buttons": "msp430",
     },
     "rnx26": {
@@ -113,16 +141,23 @@ MODELS = {
     },
 }
 
-# RN422/RN424 refusal. We do not know the exact DMI string yet, so match
-# conservatively: a "RN" or "ReadyNAS" prefix, optional space or dash, then 422
-# or 424 not followed by another digit (so RN4220 and RN426/RN428 do not
-# match; a trailing letter such as RN424D does). Case-insensitive. To be
-# tightened once the reporter of issue #11 sends the real DMI strings.
+# RN422/RN424 near-miss net. The stock kernel's own readynas_io table says the
+# DMI product names are rn422 {"ReadyNAS 422", "RN422"} and rn424 {"ReadyNAS
+# 424", "RN424"}; those four select rn422_4 exactly (see detect_model). This
+# loose regex catches anything else that looks like one, so a variant string
+# is refused instead of falling through to the C3xxx -> rn426 rule: a "RN" or
+# "ReadyNAS" prefix, optional space or dash, then 422 or 424 not followed by
+# another digit (so RN4220 and RN426/RN428 do not match; a trailing letter such
+# as RN424D does). Case-insensitive.
 _RN422_424_RE = re.compile(r"\b(?:RN|ReadyNAS)[\s-]*42[24](?!\d)", re.I)
+_RN422_424_NAMES = ("ReadyNAS 422", "RN422", "ReadyNAS 424", "RN424")
+
 
 def detect_model(cpuinfo_reader=None, dmi_reader=None):
-    """Pick a MODELS key: RN_MODEL env wins if set, else refuse RN422/RN424 by
-    DMI product name, else /proc/cpuinfo (Atom C3xxx -> rn426), else DMI product_name (ReadyNAS 528X/628X -> rnx26).
+    """Pick a MODELS key: RN_MODEL env wins if set, else DMI product name
+    (RN422/RN424 -> rn422_4 if the CPU is also Atom C3xxx, near-misses of
+    those names refused), else /proc/cpuinfo (Atom C3xxx -> rn426), else DMI product_name (ReadyNAS
+    528X/628X -> rnx26).
     Refuses (sys.exit) rather than guessing on unrecognized hardware: the Dnv
     backend writes hard-coded PADCFG addresses and the Ich backend writes
     hard-coded I/O ports, and on the wrong chipset either is a blind register
@@ -135,20 +170,13 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
             return env
         sys.exit("RN_MODEL=%s is not a known model (%s)" % (env, ", ".join(sorted(MODELS))))
 
-    # DMI product name is read first so the RN422/RN424 refusal can run
+    # DMI product name is read first so the RN422/RN424 rules can run
     # before the C3xxx -> rn426 rule (those boxes are Atom C3xxx too).
     read_dmi = dmi_reader or (lambda: open("/sys/class/dmi/id/product_name").read())
     try:
         product = read_dmi().strip()
     except OSError:
         product = ""
-    if _RN422_424_RE.search(product):
-        sys.exit(
-            "refusing to start: DMI product is '%s', a ReadyNAS RN422/RN424.\n"
-            "RN422/RN424 are not supported yet (see GitHub issue #11). They have\n"
-            "the same Atom C3000 CPU as the RN426 but a different pin map, so the\n"
-            "RN426 pads would be driven on unknown pins. RN_MODEL=rn426 is NOT\n"
-            "safe on this model, do not force it." % product)
 
     read_cpuinfo = cpuinfo_reader or (lambda: open("/proc/cpuinfo").read())
     try:
@@ -157,7 +185,26 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
         cpu = ""
     m = re.search(r"^model name\s*:\s*(.*)$", cpu, re.M)
     cpu_name = m.group(1).strip() if m else "<unknown>"
-    if re.search(r"\bC3\d{3}\b", cpu_name):
+    is_c3xxx = bool(re.search(r"\bC3\d{3}\b", cpu_name))
+
+    if product in _RN422_424_NAMES:
+        if is_c3xxx:
+            return "rn422_4"
+        sys.exit(
+            "refusing to start: DMI product is '%s', an RN422/RN424, but the CPU is\n"
+            "'%s', not an Atom C3xxx. Those boxes have a C3338, so this is not\n"
+            "the hardware the rn422_4 pin map was decoded for." % (product, cpu_name))
+    if _RN422_424_RE.search(product):
+        sys.exit(
+            "refusing to start: DMI product is '%s'. That looks like an RN422/RN424\n"
+            "but the product name isn't one the driver knows (ReadyNAS 422, RN422,\n"
+            "ReadyNAS 424, RN424). If it is one, RN_MODEL=rn422_4 overrides this.\n"
+            "Please post the product name on GitHub issue #11. They have the same\n"
+            "Atom C3000 CPU as the RN426 but a different pin map, so the RN426\n"
+            "pads would be driven on unknown pins. RN_MODEL=rn426 is NOT safe on\n"
+            "this model, do not force it." % product)
+
+    if is_c3xxx:
         return "rn426"
 
     if product in ("ReadyNAS 528X", "ReadyNAS 628X"):
@@ -167,10 +214,11 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
 
     sys.exit(
         "refusing to start: CPU is '%s', DMI product is '%s' -- neither matches\n"
-        "a known ReadyNAS model (Atom C3000/Denverton for RN426/RN428, a\n"
-        "528X/628X product name for the experimental gpio_ich path, or a\n"
-        "ReadyNAS 316 product name for the experimental, display-only RN316\n"
-        "gpio_ich path). This driver only supports those. See docs/porting.md\n"
-        "for the porting story. Set RN_MODEL=rn426, RN_MODEL=rnx26 or\n"
-        "RN_MODEL=rn316 to override if you know better."
+        "a known ReadyNAS model (Atom C3000/Denverton for RN426/RN428 or\n"
+        "RN422/RN424, a 528X/628X product name for the experimental gpio_ich\n"
+        "path, or a ReadyNAS 316 product name for the experimental, display-only\n"
+        "RN316 gpio_ich path). This driver only supports those. See\n"
+        "docs/porting.md for the porting story. Set RN_MODEL=rn426,\n"
+        "RN_MODEL=rn422_4, RN_MODEL=rnx26 or RN_MODEL=rn316 to override if you\n"
+        "know better."
         % (cpu_name, product or "<unknown>"))

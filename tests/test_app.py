@@ -461,5 +461,34 @@ class TestPanelTestMode(unittest.TestCase):
         self._run()
 
 
+class TestBuildWarning(unittest.TestCase):
+    """_build prints a model-specific stderr warning. Backend and LCD are
+    stubbed (no /dev/mem, no PIL), only the printing is under test."""
+
+    def _build(self, model):
+        class _Backend:
+            def __init__(self, spec): pass
+        saved = (app.LCD, dict(MODELS[model]))
+        app.LCD = lambda gpio, geometry, init_seq: object()
+        MODELS[model]["backend"] = _Backend
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(buf):
+                app._build(model)
+        finally:
+            app.LCD = saved[0]
+            MODELS[model].update(saved[1])
+        return buf.getvalue()
+
+    def test_rn422_4_gets_its_own_warning(self):
+        out = self._build("rn422_4")
+        self.assertIn("experimental", out)
+        self.assertIn("issue #11", out)
+        self.assertNotIn("no known button interrupt line", out)
+
+    def test_rn426_prints_no_warning(self):
+        self.assertEqual(self._build("rn426"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -104,9 +104,13 @@ equivalent of this table:
 MOSI / CLK / D/C / CS / EN / RESET  ->  PADCFG_DW0 physical addresses
 ```
 
-Plug those into a `Gpio` subclass's `__init__` in `rnpanel/gpio.py` (see
-`DnvMmioGpio` for the pattern), then add a row for your model to
-`rnpanel/models.py`.
+For a `gpio_dnv` model you do not write any new backend code. Put the
+addresses in your model's `pads` row in `rnpanel/models.py`, one
+`(community, offset)` pair per signal ("N" for the North community, "S" for
+South), plus `int_pad` for the button interrupt line and `en_can_pulse`. See the
+`rn426` and `rn422_4` rows for the shape. `DnvMmioGpio` in `rnpanel/gpio.py`
+reads them, and checks the pads read-only before its first write. A
+subclass in `rnpanel/gpio.py` is only needed for a different GPIO controller.
 
 This only applies as-is to models on `gpio_dnv`. If your model's config
 struct names a different gpiochip (`gpio_ich`, as above, or something else

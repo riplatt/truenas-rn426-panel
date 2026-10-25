@@ -77,14 +77,52 @@ class TestDetectModel(unittest.TestCase):
     def _c3000():
         return "model name\t: Intel(R) Atom(TM) CPU C3538 @ 2.10GHz\n"
 
-    def test_rn422_rn424_refused_despite_c3xxx_cpu(self):
+    @staticmethod
+    def _c3338():
+        return "model name\t: Intel(R) Atom(TM) CPU C3338 @ 1.50GHz\n"
+
+    def test_rn422_rn424_aliases_select_rn422_4(self):
         os.environ.pop("RN_MODEL", None)
-        for name in ("ReadyNAS 424", "RN424", "RN-422", "readynas 422", "RN424D", "ReadyNAS RN424"):
+        for name in ("ReadyNAS 422", "RN422", "ReadyNAS 424", "RN424"):
+            self.assertEqual(
+                detect_model(cpuinfo_reader=self._c3338, dmi_reader=lambda n=name: n + "\n"),
+                "rn422_4", name)
+
+    def test_rn422_rn424_alias_needs_c3xxx_cpu(self):
+        os.environ.pop("RN_MODEL", None)
+        cpuinfo = lambda: "model name\t: Some Other CPU\n"
+        with self.assertRaises(SystemExit) as cm:
+            detect_model(cpuinfo_reader=cpuinfo, dmi_reader=lambda: "ReadyNAS 424\n")
+        msg = str(cm.exception)
+        self.assertIn("ReadyNAS 424", msg)
+        self.assertIn("Some Other CPU", msg)
+
+    def test_rn422_rn424_near_misses_refused(self):
+        os.environ.pop("RN_MODEL", None)
+        for name in ("RN-422", "readynas 422", "RN424D", "ReadyNAS RN424"):
             with self.assertRaises(SystemExit, msg=name) as cm:
                 detect_model(cpuinfo_reader=self._c3000, dmi_reader=lambda n=name: n + "\n")
             msg = str(cm.exception)
+            self.assertIn("rn422_4", msg)
             self.assertIn("issue #11", msg)
             self.assertIn("NOT", msg)
+
+    def test_rn_model_rn422_4_override(self):
+        os.environ["RN_MODEL"] = "rn422_4"
+        self.assertEqual(detect_model(cpuinfo_reader=self._c3000, dmi_reader=lambda: "RN424D\n"),
+                         "rn422_4")
+
+    def test_unknown_hardware_message_lists_rn422_4(self):
+        os.environ.pop("RN_MODEL", None)
+        with self.assertRaises(SystemExit) as cm:
+            detect_model(cpuinfo_reader=lambda: "model name\t: X\n", dmi_reader=lambda: "Box\n")
+        self.assertIn("RN_MODEL=rn422_4", str(cm.exception))
+
+    def test_models_have_the_dnv_spec_keys(self):
+        from rnpanel.models import MODELS
+        for m in ("rn426", "rn422_4"):
+            for k in ("pads", "int_pad", "en_can_pulse"):
+                self.assertIn(k, MODELS[m], (m, k))
 
     def test_rn426_rn428_and_lookalikes_still_rn426(self):
         os.environ.pop("RN_MODEL", None)
