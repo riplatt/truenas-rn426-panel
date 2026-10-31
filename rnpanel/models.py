@@ -15,7 +15,7 @@ MODELS = {
         "pins": None,   # Dnv backend uses "pads" below, not gpio_ich pins
         # PADCFG_DW0 address of each signal: (community, offset). N = Denverton
         # North GPIO community (0xFDC20000), S = South (0xFDC50000). Hardware
-        # confirmed on the RN426.
+        # confirmed on the RN426, and on an RN428 by a tester (issue #3).
         "pads": {"EN": ("N", 0x418), "CLK": ("N", 0x470), "MOSI": ("N", 0x480),
                  "RST": ("N", 0x488), "DC": ("S", 0x580), "CS": ("S", 0x5C8)},
         "int_pad": ("S", 0x570),   # MCU interrupt line, read only

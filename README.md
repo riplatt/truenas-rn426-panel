@@ -16,7 +16,7 @@ this driver does nothing. See issue #4 and docs/porting.md.
 
 | Model | Display | Buttons | Status |
 |---|---|---|---|
-| RN426 / RN428 | yes | yes | working |
+| RN426 / RN428 | yes | yes | working (RN428 confirmed by a tester, issue #3) |
 | RN422 / RN424 | untested | untested | experimental, pin map from issue #11, awaiting a test on this driver |
 | RN316 | yes | yes | experimental, confirmed by one tester (issue #2) |
 | RN528X / RN628X | untested | untested | experimental, in bring-up (issue #10) |
