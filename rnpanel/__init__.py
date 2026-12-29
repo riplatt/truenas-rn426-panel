@@ -1,5 +1,5 @@
 """
-rnpanel -- RN426/RN428 (and experimental RN316, 528X/628X) front-panel
+rnpanel -- RN426/RN428 (and experimental RN316, 526X/626X/528X/628X) front-panel
 driver package. See rn426_panel.py (the entrypoint next to this directory)
 for the usage docstring; this package only holds the implementation.
 

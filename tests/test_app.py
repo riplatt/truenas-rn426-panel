@@ -486,6 +486,13 @@ class TestBuildWarning(unittest.TestCase):
         self.assertIn("issue #11", out)
         self.assertNotIn("no known button interrupt line", out)
 
+    def test_rnx26_gets_its_own_warning(self):
+        out = self._build("rnx26")
+        self.assertIn("experimental", out)
+        self.assertIn("RN626X", out)
+        self.assertIn("issue #10", out)
+        self.assertNotIn("UNTESTED", out)
+
     def test_rn426_prints_no_warning(self):
         self.assertEqual(self._build("rn426"), "")
 

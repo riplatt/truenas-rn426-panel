@@ -20,6 +20,10 @@ def _build(model):
               "the pin map comes from the stock NETGEAR kernel and was confirmed "
               "working on an RN424 with the issue #11 reporter's own driver, not "
               "yet with this one -- see GitHub issue #11", file=sys.stderr)
+    elif model == "rnx26":
+        print("WARNING: rnx26 (ReadyNAS 526X/626X/528X/628X) support is experimental; "
+              "display and all five buttons confirmed working on an RN626X by a tester "
+              "-- see GitHub issue #10", file=sys.stderr)
     elif model != "rn426":
         pins = spec["pins"] or {}
         note = " (display-only, no known button interrupt line)" if pins.get("BTN_INT") is None else ""

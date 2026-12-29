@@ -4,12 +4,11 @@ RN426/RN428 front-panel driver for TrueNAS SCALE on the NETGEAR ReadyNAS RN426
 and RN428 (one board, two models -- the stock firmware drives both from the
 same "rn426_8" config struct).
 
-Also carries EXPERIMENTAL support for the ReadyNAS 528X/628X (C224 chipset,
-`gpio_ich`). That path is stage-gated bring-up: it has not been confirmed on
-real hardware, buttons and LCD both included. See docs/porting.md for what
-each stage checks. Everything else in this docstring (the "only" language
-below, the register details) describes the RN426/RN428 path, which is the
-one this driver was originally verified against.
+Also carries EXPERIMENTAL support for the ReadyNAS 526X/626X/528X/628X (C224
+chipset, `gpio_ich`, display and all five buttons confirmed working on an
+RN626X in issue #10) and the ReadyNAS 316. Everything else in this docstring
+(the "only" language below, the register details) describes the RN426/RN428
+path, which is the one this driver was originally verified against.
 
 NOT for any other model. The two backends above write hard-coded SoC
 register addresses (Denverton PADCFG_DW0 via /dev/mem, or ICH I/O ports via

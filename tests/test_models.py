@@ -41,6 +41,18 @@ class TestDetectModel(unittest.TestCase):
         cpuinfo = lambda: "model name\t: Intel(R) Atom(TM) CPU C3538 @ 2.10GHz\n"
         self.assertEqual(detect_model(cpuinfo_reader=cpuinfo), "rn426")
 
+    def test_dmi_526x_selects_rnx26(self):
+        os.environ.pop("RN_MODEL", None)
+        cpuinfo = lambda: (_ for _ in ()).throw(OSError())
+        dmi = lambda: "ReadyNAS 526X\n"
+        self.assertEqual(detect_model(cpuinfo_reader=cpuinfo, dmi_reader=dmi), "rnx26")
+
+    def test_dmi_626x_selects_rnx26(self):
+        os.environ.pop("RN_MODEL", None)
+        cpuinfo = lambda: (_ for _ in ()).throw(OSError())
+        dmi = lambda: "ReadyNAS 626X\n"
+        self.assertEqual(detect_model(cpuinfo_reader=cpuinfo, dmi_reader=dmi), "rnx26")
+
     def test_dmi_528x_selects_rnx26(self):
         os.environ.pop("RN_MODEL", None)
         cpuinfo = lambda: (_ for _ in ()).throw(OSError())

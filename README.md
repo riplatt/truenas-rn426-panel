@@ -4,13 +4,13 @@ A front-panel driver that gets the LCD and navigation buttons working
 on a NETGEAR ReadyNAS RN426 or RN428 running TrueNAS SCALE. The RN422 and
 RN424 are supported experimentally (see the table below).
 
-Earlier versions of this page also claimed the RN526 / RN626X, on the grounds
-that they share the same front board. That was wrong. The buttons do live on
-the front board and should carry over, but the LCD is driven from the host
-CPU's own GPIO pads, and probe reports from a real 528X and 628X show a
-Pentium D1508 / Xeon D-1521 on a C224 chipset, not the Atom C3538 this
-driver's hard-coded addresses belong to. On those machines the LCD half of
-this driver does nothing. See issue #4 and docs/porting.md.
+Earlier versions of this page claimed the RN526 / RN626X worked via the RN426
+Denverton path on the grounds that they share the same front board. That was
+wrong: the buttons live on the front board, but the LCD is driven from the host
+chipset's GPIO, and the 52x/62x use a Pentium D1508 / Xeon D-1521 on a C224
+chipset (`gpio_ich`) rather than the Atom C3538. A dedicated `gpio_ich` backend
+(`rnx26`) is now implemented and confirmed working (display + all five buttons)
+on a ReadyNAS 626X (issue #10). See issue #4 and docs/porting.md.
 
 ## Model support
 
@@ -19,14 +19,14 @@ this driver does nothing. See issue #4 and docs/porting.md.
 | RN426 / RN428 | yes | yes | working (RN428 confirmed by a tester, issue #3) |
 | RN422 / RN424 | untested | untested | experimental, pin map from issue #11, awaiting a test on this driver |
 | RN316 | yes | yes | experimental, confirmed by one tester (issue #2) |
-| RN528X / RN628X | untested | untested | experimental, in bring-up (issue #10) |
+| RN526X / RN626X / RN528X / RN628X | yes | yes | experimental, RN626X confirmed working by a tester (issue #10) |
 
-The RN316 and 528X/628X use a different GPIO controller (`gpio_ich`) and a
+The RN316 and 52x/62x use a different GPIO controller (`gpio_ich`) and a
 separate code path. The RN316's buttons are a capacitive touch ring on a
 different chip from the RN426's (a Semtech SX8635), which the driver only ever
 reads. Turn the ring clockwise for the next page and counter-clockwise for the
-previous one; OK refreshes and DOWN also goes to the next page. Both
-experimental models print a warning at startup.
+previous one; OK refreshes and DOWN also goes to the next page. Experimental
+models print a warning at startup.
 
 When you install TrueNAS on this hardware, the little front display stays frozen
 on **`Booting...`** forever and the buttons do nothing. TrueNAS has no

@@ -122,9 +122,9 @@ class DnvMmioGpio(Gpio):
 
 # --------------------------------------------------------------------------
 # IchPortGpio: bit-bang SPI on the ICH/PCH I/O-port GPIO block (gpio_ich),
-# used by the 528X/628X (C224 chipset). Register facts below are verified
-# against mainline gpio-ich.c (LPC_LPT/ICH_V5, 76 lines), NOT against real
-# 52x/62x hardware -- see docs/porting.md for what stage does that.
+# used by the 526X/626X/528X/628X (C224 chipset) and RN316 (ICH10). Register
+# facts below are verified against mainline gpio-ich.c (LPC_LPT/ICH_V5, 76
+# lines) and confirmed on real RN626X (issue #10) and RN316 hardware.
 # --------------------------------------------------------------------------
 def _ich_line_addr(gpiobase, line):
     """gpio_ich line number -> (io port, bit) for a byte-granular GP_LVL
@@ -280,11 +280,9 @@ class IchPortGpio(Gpio):
             # No interrupt line known for this model -- buttons disabled,
             # this driver is display-only here.
             return False
-        # Active-low: CONFIRMED on rn316 (this is the SX8635's NIRQ pad --
-        # the stock driver's sx8635_get_nirq_state treats a raw 0 read as
-        # active, and tools/sx8635-watch.py observed the line go 0->1 right
-        # after an IrqSrc read on real hardware). Still UNCONFIRMED on
-        # rnx26 -- check GPI_INV in the stage-A register dump
-        # (docs/porting.md) before trusting this there.
+        # Active-low: CONFIRMED on both rn316 (SX8635 NIRQ -- stock driver's
+        # sx8635_get_nirq_state treats raw 0 as active, observed on real
+        # hardware) and rnx26 (RN626X stage-A dump showed GPI_INV bit 2 set
+        # and idle-high line 2; all five MSP430 buttons confirmed in issue #10).
         port, bit = _ich_line_addr(self.gpiobase, btn_int)
         return ((self._rd_byte(port) >> bit) & 1) == 0

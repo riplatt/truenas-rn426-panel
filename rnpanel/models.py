@@ -44,11 +44,11 @@ MODELS = {
         "buttons": "msp430",
     },
     "rnx26": {
-        # ReadyNAS 528X/628X (C224 chipset, gpio_ich). EXPERIMENTAL: this
-        # reuses the RN426 init table and geometry as-is. The mux and
-        # column-addressing bytes are UNVERIFIED against a real 52x/62x
-        # SSD130x panel -- stage C of the bring-up either confirms this
-        # table or replaces it. See docs/porting.md section 3.
+        # ReadyNAS 526X/626X/528X/628X (C224 chipset, gpio_ich). EXPERIMENTAL:
+        # display (INIT_SEQ + 128x32 geometry) and all five MSP430 buttons
+        # (BTN_INT=2, active-low) confirmed working on a real ReadyNAS 626X by
+        # a tester (issue #10). The 526X/528X/628X share the same C224 chipset
+        # and rnx26/rnx28 pin map.
         "backend": IchPortGpio,
         "geometry": (4, 132),
         "init_seq": INIT_SEQ,
@@ -162,7 +162,7 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
     (RN422/RN424 -> rn422_4 if the CPU is also Atom C3xxx, near-misses of
     those names refused), else /proc/cpuinfo (Atom C3xxx -> rn426, except
     RR23xx rack units, which are refused), else DMI product_name (ReadyNAS
-    528X/628X -> rnx26).
+    526X/626X/528X/628X -> rnx26).
     Refuses (sys.exit) rather than guessing on unrecognized hardware: the Dnv
     backend writes hard-coded PADCFG addresses and the Ich backend writes
     hard-coded I/O ports, and on the wrong chipset either is a blind register
@@ -219,7 +219,7 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
                 "not force it." % product)
         return "rn426"
 
-    if product in ("ReadyNAS 528X", "ReadyNAS 628X"):
+    if product in ("ReadyNAS 526X", "ReadyNAS 626X", "ReadyNAS 528X", "ReadyNAS 628X"):
         return "rnx26"
     if product == "ReadyNAS 316":
         return "rn316"
@@ -227,9 +227,9 @@ def detect_model(cpuinfo_reader=None, dmi_reader=None):
     sys.exit(
         "refusing to start: CPU is '%s', DMI product is '%s' -- neither matches\n"
         "a known ReadyNAS model (Atom C3000/Denverton for RN426/RN428 or\n"
-        "RN422/RN424, a 528X/628X product name for the experimental gpio_ich\n"
-        "path, or a ReadyNAS 316 product name for the experimental, display-only\n"
-        "RN316 gpio_ich path). This driver only supports those. See\n"
+        "RN422/RN424, a 526X/626X/528X/628X product name for the experimental\n"
+        "gpio_ich path, or a ReadyNAS 316 product name for the experimental,\n"
+        "display-only RN316 gpio_ich path). This driver only supports those. See\n"
         "docs/porting.md for the porting story. Set RN_MODEL=rn426,\n"
         "RN_MODEL=rn422_4, RN_MODEL=rnx26 or RN_MODEL=rn316 to override if you\n"
         "know better."
