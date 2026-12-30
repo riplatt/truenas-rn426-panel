@@ -57,26 +57,18 @@ at file offset `0xf65480`, and the virtual-to-file mapping was
 that one kernel build, and will be different in any other image, so treat
 them as illustrative of the method, not values to hard-code.
 
-The important caveat: the RN426 is the only model in this table on
-`gpio_dnv`, the Denverton GPIO controller this driver already talks to via
-`/dev/mem` and `PADCFG_DW0`. Every other model here, `rn316`, `rnx16`,
-`rnx24`, `rnx26`, `rnx28`, uses `gpio_ich` instead, a different controller.
-That means the pin numbers alone don't get you a working port on those five.
+The important caveat: the RN426 (and RN422/RN424) are the only models on
+`gpio_dnv`, the Denverton GPIO controller this driver talks to via `/dev/mem`
+and `PADCFG_DW0`. Every other model in the table above (`rn316`, `rnx16`,
+`rnx24`, `rnx26`, `rnx28`) uses `gpio_ich` instead, Intel's older I/O-port
+ICH/PCH GPIO block.
 
-`gpio_ich` is the older Intel ICH/PCH GPIO block, and it's typically
-I/O-port based rather than MMIO PADCFG. If that's right, a `gpio_ich` pad
-needs a different access mechanism, closer to the `/dev/port` route the
-`gpio_ich` backend already uses than to the `/dev/mem` route the Denverton
-backend uses for its pads. I want to be clear this part is
-unverified, I have not checked it against real hardware or against the
-`gpio_ich` driver itself. Check it before estimating how much work a
-`gpio_ich` port is.
-
-Practically, that means the table above is the easy half of the job for five
-of the six models, the pin numbers. The work still to do is implementing the
-`gpio_ich` access path. The button side should port across unchanged either
-way, MSP430 over SMBus at `0x1c` doesn't depend on the SoC GPIO controller at
-all, except for the interrupt pad.
+The `/dev/port` `gpio_ich` backend (`IchPortGpio` in `rnpanel/gpio.py`) is
+now implemented and confirmed working on real hardware for both `rn316`
+(issue #2) and `rnx26` (ReadyNAS 626X, display and all five MSP430 buttons,
+issue #10). Adding another `gpio_ich` model (like `rnx16` or `rnx24`) is
+mostly a matter of confirming its LPC PCI device ID, `gpio_ich` line count,
+pin map, and button controller (`msp430` at `0x1c` vs `sx8635` at `0x2b`).
 
 The same kernel also has config-struct names for `rn422_4`, `rn313x`,
 `rn42x`, `rnx2x`, and `rnx220`, but none of them produced an OLED config in
@@ -261,6 +253,25 @@ A few things worth knowing before you touch it:
   layout; the factory layout has no compass points defined; a slide or
   scroll doesn't count as a tap.
 
+## RN516 / RN716X (`rnx16`)
+
+Hardware details confirmed across issues #6, #7, #10, and #13 (not yet added to
+`MODELS` in `rnpanel/models.py`; tracked in issue #13):
+
+- **Models covered:** ReadyNAS **RN516** (DMI `"ReadyNAS 516"`, stock OS6 logs
+  `rn_oled_init: initializing rnx16 OLED front display`, issue #10) and
+  **RN716X** (display-off via `0xAE` over `/dev/port` confirmed on real
+  hardware, issue #13).
+- **Chipset & GPIO:** Intel C206 PCH, LPC bridge `8086:1c56`, `gpio_ich`
+  (`ICH_V5`, 76 lines), `GPIOBASE = 0x0500`. Confirmed OLED pins:
+  `MOSI=54, CLK=52, DC=32, CS=50, EN=6, RST=7` (all `USE_SEL=1`, `IO_SEL=0`).
+- **Buttons:** Semtech **SX8635** capacitive touch wheel at `0x2b` on the I801
+  SMBus (confirmed on a stock OS6 RN516 in issue #10: `7-002b` -> `sx8635`,
+  same chip as the RN316, driven by `rnpanel/sx8635.py`, not an MSP430). The
+  `SX8635_NIRQ` GPIO line is not yet confirmed on C206 (`gpio_ich` line 1 is
+  the reset pinhole button; line 2 is the likely candidate as on the RN316).
+- **Fan / hwmon:** RN516 uses an `nct6776` Super-I/O rather than `it87`.
+
 ## Prior art: legacy models already covered elsewhere
 
 Probe reports (issues #5 to #9) and forum links turned up existing projects
@@ -276,8 +287,8 @@ for the older units, so check these before porting anything here:
   [psyrykh/readynas-rn314](https://github.com/psyrykh/readynas-rn314)
   (set `LPC_DEVICE_ID` to `0x3a18`).
 
-This project stays focused on the RN426/428 and, next, the 52x/62x gpio_ich
-route.
+This project stays focused on the RN42x, RN52x/62x, RN316, and (next) the
+`rnx16` (RN516/RN716X) `gpio_ich` route.
 
 ## Live-boot notes for probing
 
