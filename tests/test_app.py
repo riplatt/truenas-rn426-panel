@@ -69,31 +69,60 @@ class TestButtonClassSelection(unittest.TestCase):
 
 class TestApplyActions(unittest.TestCase):
     def test_asleep_wakes_and_discards_batch(self):
-        idx, last_show, activity, asleep, woke = app._apply_actions(
-            ["NEXT", "NEXT"], idx=2, last_show=5.0, activity=0.0, asleep=True, now=10.0)
+        orig = {1: 2}
+        idx, subs, last_show, activity, asleep, woke = app._apply_actions(
+            ["NEXT", "RIGHT"], idx=2, subs=orig, last_show=5.0, activity=0.0, asleep=True, now=10.0)
         self.assertTrue(woke)
         self.assertFalse(asleep)
         self.assertEqual(idx, 2)          # whole batch discarded, no page move
+        self.assertEqual(subs, {1: 2})    # no sub-index move while waking
         self.assertEqual(last_show, 0)    # force a redraw after waking
         self.assertEqual(activity, 10.0)
 
-    def test_awake_left_is_activity_only(self):
-        idx, last_show, activity, asleep, woke = app._apply_actions(
-            ["LEFT"], idx=1, last_show=5.0, activity=0.0, asleep=False, now=10.0)
-        self.assertFalse(woke)
-        self.assertFalse(asleep)
-        self.assertEqual(idx, 1)          # no page move
-        self.assertEqual(last_show, 5.0)  # no forced redraw
-        self.assertEqual(activity, 10.0)  # but activity is updated
+    def test_awake_left_right_on_single_page_is_activity_only(self):
+        for page_idx in (2, 3):           # Temp and Uptime have no sub-items
+            for action in ("LEFT", "RIGHT"):
+                idx, subs, last_show, activity, asleep, woke = app._apply_actions(
+                    [action], idx=page_idx, subs={}, last_show=5.0, activity=0.0, asleep=False, now=10.0)
+                self.assertFalse(woke)
+                self.assertFalse(asleep)
+                self.assertEqual(idx, page_idx)
+                self.assertEqual(subs, {})
+                self.assertEqual(last_show, 5.0)  # no forced redraw
+                self.assertEqual(activity, 10.0)  # but activity is updated
+
+    def test_awake_left_right_on_sub_page_cycles_sub(self):
+        for page_idx in (0, 1):           # Host/IP and Pool support sub-items
+            orig = {}
+            idx, subs, last_show, activity, asleep, woke = app._apply_actions(
+                ["RIGHT"], idx=page_idx, subs=orig, last_show=5.0, activity=0.0, asleep=False, now=10.0)
+            self.assertFalse(woke)
+            self.assertEqual(idx, page_idx)
+            self.assertEqual(subs, {page_idx: 1})
+            self.assertEqual(orig, {})    # pure: caller dict untouched
+            self.assertEqual(last_show, 0)
+            self.assertEqual(activity, 10.0)
+
+            idx, subs, last_show, *_ = app._apply_actions(
+                ["LEFT", "LEFT"], idx=page_idx, subs=subs, last_show=5.0, activity=0.0, asleep=False, now=11.0)
+            self.assertEqual(idx, page_idx)
+            self.assertEqual(subs, {page_idx: -1})
+            self.assertEqual(last_show, 0)
+
+    def test_subs_preserved_across_page_changes(self):
+        idx, subs, *_ = app._apply_actions(
+            ["RIGHT", "NEXT", "PREV"], idx=1, subs={}, last_show=5.0, activity=0.0, asleep=False, now=1.0)
+        self.assertEqual(idx, 1)
+        self.assertEqual(subs, {1: 1})
 
     def test_awake_next_and_prev_move_idx(self):
-        idx, *_ = app._apply_actions(["NEXT"], idx=0, last_show=5.0, activity=0.0, asleep=False, now=1.0)
+        idx, *_ = app._apply_actions(["NEXT"], idx=0, subs={}, last_show=5.0, activity=0.0, asleep=False, now=1.0)
         self.assertEqual(idx, 1 % len(app.PAGES))
-        idx2, *_ = app._apply_actions(["PREV"], idx=0, last_show=5.0, activity=0.0, asleep=False, now=1.0)
+        idx2, *_ = app._apply_actions(["PREV"], idx=0, subs={}, last_show=5.0, activity=0.0, asleep=False, now=1.0)
         self.assertEqual(idx2, (-1) % len(app.PAGES))
 
     def test_awake_ok_forces_redraw(self):
-        _, last_show, *_ = app._apply_actions(["OK"], idx=0, last_show=5.0, activity=0.0, asleep=False, now=1.0)
+        _, _, last_show, *_ = app._apply_actions(["OK"], idx=0, subs={}, last_show=5.0, activity=0.0, asleep=False, now=1.0)
         self.assertEqual(last_show, 0)
 
 

@@ -48,9 +48,10 @@ from the stock ReadyNAS firmware and reimplemented from scratch in pure Python
 - Drives the 128×32 SSD1305 graphic LCD (it's an LCD panel with an
   SSD1305-class controller; NETGEAR's code calls it "oled").
 - Reads the 5-way navigation buttons (up / down / left / right / center).
-- Shows rotating info pages you cycle with the buttons:
-  1. Hostname + IP
-  2. Pool name, health, capacity
+- Shows rotating info pages you cycle with Up/Down (and Left/Right on pages
+  with multiple items):
+  1. Hostname + IP (Left/Right cycles multiple IPv4 addresses)
+  2. Pool name, health, capacity (data pools first; Left/Right cycles multiple pools)
   3. CPU temperature + chassis fan RPM (fan RPM requires the `it87` module.
      See [`docs/fan-control.md`](docs/fan-control.md).)
   4. Uptime + load average

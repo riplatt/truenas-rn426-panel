@@ -25,8 +25,11 @@ working on this RN426. Do not cargo-cult it onto other hardware. Forcing the
 wrong ID makes the driver talk to a chip that isn't actually there, which
 gets you garbage reads/writes instead of a clean probe failure.
 
-Two things to know about other chips and about this ID:
+A few things to know about other chips and about this ID:
 
+- The **RN626X** has an **IT8732F** (confirmed by a tester in issue #10:
+  `it87: Found IT8732F chip at 0xa30, revision 2`). Mainline `it87` supports it
+  natively, so plain `modprobe it87` with **no `force_id`** is all it needs.
 - The RN424 has an IT8613E (DEVID 0x8613), which mainline `it87` does not
   support. The out-of-tree `it87` (frankcrawford) does, according to the issue
   #11 reporter. Their notes are in

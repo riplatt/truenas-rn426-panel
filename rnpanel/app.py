@@ -140,21 +140,27 @@ def _rotate_seconds():
     Factored out so it's testable without poking os.environ inside run()."""
     return int(os.environ.get("RN_ROTATE", "10"))
 
-def _apply_actions(actions, idx, last_show, activity, asleep, now):
+def _page_has_sub(idx):
+    """True if PAGES[idx] accepts a sub-item index cycled by LEFT/RIGHT."""
+    return bool(getattr(PAGES[idx], "has_sub", False))
+
+def _apply_actions(actions, idx, subs, last_show, activity, asleep, now):
     """Pure state transition for one events() batch -- no I/O (no lcd, no
     gpio), so it's testable without a display or a device. Mirrors the
     original run()'s behaviour:
       - if asleep, ANY action just wakes the display, discarding the REST
         of the batch (e.g. a wheel flick that produced several NEXTs while
         asleep must not also turn pages once woken);
-      - otherwise NEXT/PREV move pages and OK forces a redraw, while
-        LEFT/RIGHT and any action this function doesn't recognize are
-        activity-only: they still reset the idle timer (and would wake a
-        sleeping display, per above) but never move a page.
+      - otherwise NEXT/PREV move pages, LEFT/RIGHT cycle sub-items on pages
+        that expose them (multiple IPs, multiple ZFS pools), and OK forces a
+        redraw, while LEFT/RIGHT on single-item pages and any unrecognized
+        action are activity-only: they still reset the idle timer (and would
+        wake a sleeping display, per above) without redrawing.
     Every action updates `activity`, matching "any action resets the idle
     timer" from the old MSP430-only loop.
-    Returns (idx, last_show, activity, asleep, woke) -- `woke` tells the
+    Returns (idx, subs, last_show, activity, asleep, woke) -- `woke` tells the
     caller (run()) whether to call lcd.wake()."""
+    subs = dict(subs)
     woke = False
     for action in actions:
         activity = now
@@ -167,10 +173,14 @@ def _apply_actions(actions, idx, last_show, activity, asleep, now):
             idx = (idx + 1) % len(PAGES); last_show = 0
         elif action == "PREV":
             idx = (idx - 1) % len(PAGES); last_show = 0
+        elif action == "RIGHT" and _page_has_sub(idx):
+            subs[idx] = subs.get(idx, 0) + 1; last_show = 0
+        elif action == "LEFT" and _page_has_sub(idx):
+            subs[idx] = subs.get(idx, 0) - 1; last_show = 0
         elif action == "OK":
             last_show = 0
-        # else: LEFT/RIGHT/unknown -- activity-only, already handled above
-    return idx, last_show, activity, asleep, woke
+        # else: LEFT/RIGHT on a single-item page, or unknown -- activity-only
+    return idx, subs, last_show, activity, asleep, woke
 
 # --------------------------------------------------------------------------
 def run(model):
@@ -180,7 +190,7 @@ def run(model):
     lcd.init()
     spec = MODELS[model]
     btn = _build_buttons(gpio, model, spec)
-    idx = 0; last_show = 0.0; activity = time.time(); asleep = False
+    idx = 0; subs = {}; last_show = 0.0; activity = time.time(); asleep = False
     last_rotate = time.time()
     while True:
         now = time.time()
@@ -189,8 +199,8 @@ def run(model):
             # debounce, SX8635 IrqSrc/wheel state machine) produced these.
             actions = btn.events(now)
             if actions:
-                idx, last_show, activity, asleep, woke = _apply_actions(
-                    actions, idx, last_show, activity, asleep, now)
+                idx, subs, last_show, activity, asleep, woke = _apply_actions(
+                    actions, idx, subs, last_show, activity, asleep, now)
                 if woke:
                     lcd.wake()
         elif rotate_after > 0 and now - last_rotate >= rotate_after:
@@ -202,7 +212,8 @@ def run(model):
                 lcd.sleep(); asleep = True
             elif now - last_show >= 5:
                 try:
-                    c = PAGES[idx]()
+                    fn = PAGES[idx]
+                    c = fn(subs.get(idx, 0)) if getattr(fn, "has_sub", False) else fn()
                 except Exception as e:
                     c = ("ERR", str(e)[:14])
                 lcd.lines(c[0], c[1]); last_show = now

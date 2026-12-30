@@ -16,15 +16,64 @@ def _ip():
     except Exception:
         return "no-ip"
 
-def page_host():
-    return (socket.gethostname()[:12], _ip())
+def _parse_ips(ip_out, primary=None):
+    """Parse `ip -4 -o addr show scope global` output into a deduplicated list
+    of IPv4 addresses, placing `primary` first when valid. Pure function."""
+    ips = []
+    if primary and primary != "no-ip":
+        ips.append(primary)
+    for line in (ip_out or "").splitlines():
+        parts = line.split()
+        try:
+            idx = parts.index("inet")
+        except ValueError:
+            continue
+        if idx + 1 < len(parts):
+            addr = parts[idx + 1].split("/", 1)[0]
+            if addr and addr not in ips:
+                ips.append(addr)
+    return ips or ["no-ip"]
 
-def page_pool():
-    o = _sh("zpool list -H -o name,health,cap")
-    if o:
-        p = o.splitlines()[0].split()
-        return ("Pool " + p[0][:7], "%s %s" % (p[1][:7], p[2]))
-    return ("Pool", "n/a")
+def _ips():
+    return _parse_ips(_sh("ip -4 -o addr show scope global"), _ip())
+
+def page_host(sub=0):
+    host = socket.gethostname()
+    ips = _ips()
+    if len(ips) == 1:
+        return (host[:12], ips[0])
+    pos = sub % len(ips)
+    tag = " %d/%d" % (pos + 1, len(ips))
+    return (host[:12 - len(tag)] + tag, ips[pos])
+page_host.has_sub = True
+
+def _parse_pools(zpool_out):
+    """Parse `zpool list -H -o name,health,cap` into (name, health, cap) tuples,
+    ordering data pools ahead of TrueNAS's boot-pool. Pure function."""
+    data, boot = [], []
+    for line in (zpool_out or "").splitlines():
+        p = line.split()
+        if len(p) < 3:
+            continue
+        item = (p[0], p[1], p[2])
+        if p[0] == "boot-pool":
+            boot.append(item)
+        else:
+            data.append(item)
+    return data + boot
+
+def page_pool(sub=0):
+    pools = _parse_pools(_sh("zpool list -H -o name,health,cap"))
+    if not pools:
+        return ("Pool", "n/a")
+    if len(pools) == 1:
+        name, health, cap = pools[0]
+        return ("Pool " + name[:7], "%s %s" % (health[:7], cap))
+    pos = sub % len(pools)
+    name, health, cap = pools[pos]
+    tag = " %d/%d" % (pos + 1, len(pools))
+    return (name[:12 - len(tag)] + tag, "%s %s" % (health[:7], cap))
+page_pool.has_sub = True
 
 def page_temp():
     t = fan = ""
