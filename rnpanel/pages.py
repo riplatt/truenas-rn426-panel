@@ -1,4 +1,10 @@
-import subprocess, socket, glob
+import subprocess, socket, glob, re
+
+# Virtual container/VM bridge interfaces whose internal IPs (e.g. Docker
+# 172.16.x.1 on TrueNAS SCALE) should not clutter the Hostname/IP page.
+# Real user bridges like br0/br1 and VPN interfaces like tailscale0/wg0 stay.
+_SKIP_IFACE_RE = re.compile(
+    r"^(?:docker\d*|br-[0-9a-f]{12}|veth|cni\d*|flannel|kube|virbr|podman)", re.I)
 
 # --------------------------------------------------------------------------
 # Info pages -- each returns (line1, line2)
@@ -24,6 +30,8 @@ def _parse_ips(ip_out, primary=None):
         ips.append(primary)
     for line in (ip_out or "").splitlines():
         parts = line.split()
+        if len(parts) >= 2 and _SKIP_IFACE_RE.match(parts[1].rstrip(":")):
+            continue
         try:
             idx = parts.index("inet")
         except ValueError:

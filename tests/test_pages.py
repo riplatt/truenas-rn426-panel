@@ -26,6 +26,20 @@ class TestParseIps(unittest.TestCase):
         self.assertEqual(pages._parse_ips("", "no-ip"), ["no-ip"])
         self.assertEqual(pages._parse_ips("", None), ["no-ip"])
 
+    def test_skips_docker_and_container_bridges_keeps_real_bridges(self):
+        out = (
+            "4: enp3s0f0    inet 192.168.1.3/24 brd 192.168.1.255 scope global enp3s0f0\n"
+            "6: br-ea7f56e7590f    inet 172.16.1.1/24 brd 172.16.1.255 scope global br-ea7f56e7590f\n"
+            "9: docker0    inet 172.16.0.1/24 brd 172.16.0.255 scope global docker0\n"
+            "10: br0    inet 10.0.0.3/24 scope global br0\n"
+            "11: tailscale0    inet 100.64.0.1/32 scope global tailscale0\n"
+            "12: veth1234abcd    inet 172.17.0.2/16 scope global veth1234abcd\n"
+        )
+        self.assertEqual(
+            pages._parse_ips(out, "192.168.1.3"),
+            ["192.168.1.3", "10.0.0.3", "100.64.0.1"],
+        )
+
 
 class TestPageHost(unittest.TestCase):
     def setUp(self):
