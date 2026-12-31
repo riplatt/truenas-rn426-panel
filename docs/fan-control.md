@@ -72,19 +72,20 @@ controller pulled off this NAS. Summary of what it does (see the script for
 the exact tunables):
 
 - Polls every 10 s.
-- Takes the **hottest `drivetemp` sensor** across all disks, EMA-smoothed to
-  avoid chasing single-sample noise, and maps it through a curve: floor below
-  48C, full speed by 60C.
+- Splits `drivetemp` sensors into **HDDs** and **SSDs** (via
+  `queue/rotational`):
+  - **HDD curve:** floor below 48C, full speed by 60C (~40 s EMA smoothing).
+  - **SSD curve:** floor below 75C, full speed by 95C (~80 s EMA smoothing,
+    so short boot-SSD scrub spikes don't blast the chassis fan).
 - Takes CPU package temp (`coretemp`) as a backstop: floor below 58C, full by
   78C.
-- Commands `pwm2` to whichever of the two curves wants more speed.
+- Commands `pwm2` to whichever of the three curves wants more speed.
 - **Slew-limits** the PWM change per tick, up to +10/tick (~4 min floor to
   full) and down to -4/tick (~10 min full to floor), so the fan ramps
   smoothly instead of jumping.
-- Logs to `$LOG` (default `/var/log/it87-fancontrol.log`, overridable via the
-  `LOG` env var) whenever the commanded PWM moves by 4 or more. Writes are
-  infrequent but unbounded over time. If long-term log size matters, add a
-  logrotate entry for `$LOG` or point `LOG` at a tmpfs path.
+- Logs to stdout whenever the commanded PWM moves by 4 or more, so `systemd` /
+  `journalctl -u it87-fancontrol` handles log rotation automatically with no
+  unbounded log file on disk.
 
 > ⚠️ **`pwm2` holds its last value if this script dies.** There is no
 > hardware fallback. See above. That means the script must run under
@@ -131,3 +132,16 @@ Then add a second **System Settings -> Advanced -> Init/Shutdown Scripts**
 entry (Type: Command, When: **POSTINIT**) with that same `systemd-run` command
 so it re-registers on every boot, after the PREINIT `modprobe it87` above has
 already run.
+
+## Community alternatives
+
+Other fan controllers reported working on ReadyNAS / TrueNAS SCALE:
+
+- **[`plejboj/truenas-rn426-fancontrol`](https://github.com/plejboj/truenas-rn426-fancontrol)** —
+  a TrueNAS SCALE script built for the RN426 (`it8622` / `pwm2`) with stepped
+  HDD/CPU curves, stall and missing-sensor detection, and self-launching
+  systemd service.
+- **[`anto294/hddfancontrol_webui`](https://github.com/anto294/hddfancontrol_webui)** —
+  a Docker/systemd web UI built on `hddfancontrol` that works with any Linux
+  `hwmon` PWM channel once `modprobe it87` is loaded (including models with
+  other ITE chips such as the RN626X's `it8732`).
